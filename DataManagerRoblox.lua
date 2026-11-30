@@ -2,7 +2,7 @@
 -- DataManager: server-side persistent profiles, one owner per acquisition.
 local DataStoreService = game:GetService("DataStoreService")
 local HttpService = game:GetService("HttpService")
-local DataManager = { VERSION = "3.0.0" }
+local DataManager = { VERSION = "3.0.1" }
 
 local function integer(n)
 	return type(n) == "number" and n == n and math.abs(n) <= 2^50 and n % 1 == 0
@@ -78,15 +78,22 @@ local function keepMetadata(record, keyInfo)
 	return record
 end
 
+local function firstResult(fn,...)
+	return (fn(...))
+end
 local function migrate(fn,data,from,to)
-	local thread = coroutine.create(fn)
-	local ok,result = coroutine.resume(thread,data,from,to)
+	local thread = coroutine.create(firstResult)
+	local protected,ok,result = pcall(coroutine.resume,thread,fn,data,from,to)
+	if not protected or not ok then
+		pcall(coroutine.close,thread)
+		return nil,"MIGRATION_FAILED"
+	end
 	if coroutine.status(thread) ~= "dead" then
 		pcall(task.cancel,thread)
 		pcall(coroutine.close,thread)
 		return nil,"MIGRATION_YIELDED"
 	end
-	if not ok or not dictionary(result) then return nil,"MIGRATION_FAILED" end
+	if not dictionary(result) then return nil,"MIGRATION_FAILED" end
 	return copyData(result)
 end
 
@@ -207,6 +214,8 @@ function DataManager.new(config)
 	end
 	local function discard(p)
 		if profiles[p.Key]==p then profiles[p.Key]=nil end
+		-- An obsolete public handle must not retain the entire private data map.
+		p.Data=nil
 	end
 	local function save(p,release)
 		if profiles[p.Key]~=p or p.Lost then return false,"PROFILE_INACTIVE" end
@@ -292,7 +301,8 @@ function DataManager.new(config)
 		if profiles[key] then return nil,"ALREADY_LOADED" end
 		if loading[key] then return nil,"ALREADY_LOADING" end
 		loading[key]=true
-		local token=id()
+		local tokenOk,token=pcall(id)
+		if not tokenOk then loading[key]=nil; return nil,"STORE_FAILED" end
 		local operationStart=os.clock()
 		local ok,result,err=pcall(acquire,key,token)
 		loading[key]=nil

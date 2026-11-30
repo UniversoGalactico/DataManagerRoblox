@@ -40,7 +40,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          grep -F 'VERSION = "3.0.0"' DataManagerRoblox.lua
+          if ! grep -Fq 'VERSION = "3.0.0"' DataManagerRoblox.lua; then
+            echo "Legacy v3.0.0 release job skipped for newer source version."
+            exit 0
+          fi
           if gh release view v3.0.0 >/dev/null 2>&1; then
             exit 0
           fi
